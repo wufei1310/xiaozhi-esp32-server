@@ -84,7 +84,20 @@ class LLMProvider(LLMProviderBase):
         model_key_msg = check_model_key("LLM", self.api_key)
         if model_key_msg:
             logger.bind(tag=TAG).error(model_key_msg)
-        self.client = openai.OpenAI(api_key=self.api_key, base_url=self.base_url, timeout=custom_timeout)
+
+        # 可选: 透传自定义请求头（如 opencode-go 需要 x-opencode-session）
+        headers = config.get("headers")
+        if headers is not None and not isinstance(headers, dict):
+            logger.bind(tag=TAG).warning(
+                f"headers 配置格式错误, 应为键值对象, 已忽略: {headers!r}")
+            headers = None
+
+        self.client = openai.OpenAI(
+            api_key=self.api_key,
+            base_url=self.base_url,
+            timeout=custom_timeout,
+            default_headers=headers or None,
+        )
 
     @staticmethod
     def normalize_dialogue(dialogue):

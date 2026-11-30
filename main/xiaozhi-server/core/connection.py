@@ -122,6 +122,7 @@ class ConnectionHandler:
         self.loop = None  # 在 handle_connection 中获取运行中的事件循环
         self.stop_event = threading.Event()
         self.executor = ThreadPoolExecutor(max_workers=5)
+        self.background_init_task = None
 
         # 添加上报线程池
         self.report_queue = queue.Queue()
@@ -247,7 +248,9 @@ class ConnectionHandler:
             self.logger.bind(tag=TAG).info(f"配置输出音频采样率为: {self.sample_rate}")
 
             # 在后台初始化配置和组件（完全不阻塞主循环）
-            asyncio.create_task(self._background_initialize())
+            self.background_init_task = asyncio.create_task(
+                self._background_initialize()
+            )
 
             try:
                 async for message in self.websocket:
@@ -605,6 +608,10 @@ class ConnectionHandler:
 
     def _initialize_components(self):
         try:
+            # 后台线程启动前连接可能已经关闭
+            if self.stop_event.is_set():
+                self.logger.bind(tag=TAG).debug("连接已关闭，跳过组件初始化")
+                return
             if self.tts is None:
                 self.tts = self._initialize_tts()
             # 打开语音合成通道
@@ -792,8 +799,22 @@ class ConnectionHandler:
         try:
             # 异步获取差异化配置
             await self._initialize_private_config_async()
+            # 连接可能在拉取配置期间已关闭，避免访问已销毁的线程池
+            if self.stop_event.is_set():
+                self.logger.bind(tag=TAG).debug("连接已关闭，跳过后台组件初始化")
+                return
+            executor = self.executor
+            if executor is None:
+                self.logger.bind(tag=TAG).debug("线程池已关闭，跳过后台组件初始化")
+                return
             # 在线程池中初始化组件
-            self.executor.submit(self._initialize_components)
+            try:
+                executor.submit(self._initialize_components)
+            except RuntimeError:
+                # executor 在检查后、提交前被 close() 关闭
+                self.logger.bind(tag=TAG).debug("线程池已关闭，跳过后台组件初始化")
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"后台初始化失败: {e}")
 
@@ -1612,6 +1633,16 @@ class ConnectionHandler:
             # 触发停止事件
             if self.stop_event:
                 self.stop_event.set()
+
+            # 取消仍在拉取配置的后台初始化任务
+            task = self.background_init_task
+            if task is not None and not task.done():
+                task.cancel()
+                if task is not asyncio.current_task():
+                    try:
+                        await task
+                    except asyncio.CancelledError:
+                        pass
 
             # 清空任务队列
             self.clear_queues()
