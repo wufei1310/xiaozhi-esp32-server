@@ -176,6 +176,8 @@ my_wakeup_words.mp3
 !main/xiaozhi-server/config/assets/bind_not_found.wav
 !main/xiaozhi-server/config/assets/bind_code/*.wav
 !main/xiaozhi-server/config/assets/max_output_size.wav
+# 唤醒词回复音频：运行时按音色生成的缓存，不入库
+/main/xiaozhi-server/config/assets/wakeup_words/
 main/manager-api/.vscode
 # Ignore webpack cache directory
 main/manager-web/.webpack_cache/
