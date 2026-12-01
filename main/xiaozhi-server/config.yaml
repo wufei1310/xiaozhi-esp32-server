@@ -302,6 +302,11 @@ Memory:
     # https://app.mem0.ai/dashboard/api-keys
     # 每月有1000次免费调用
     api_key: 你的mem0ai api key
+    # 自托管 Mem0 服务地址；留空则使用 Mem0 云端。
+    # 示例：http://127.0.0.1:8888
+    # host: http://127.0.0.1:8888
+    # 每次检索返回的记忆条数
+    # top_k: 10
   powermem:
     # PowerMem是OceanBase开源的agent记忆组件，通过本地LLM进行记忆总结
     # 费用说明：PowerMem本身免费，实际费用取决于所选LLM和数据库
