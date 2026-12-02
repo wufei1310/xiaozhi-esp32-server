@@ -74,8 +74,18 @@ class TTSProvider(TTSProviderBase):
                 config["ttsPitch"], min_val=-12, max_val=12, base_val=0
             ))
 
-        self.host = "api.minimaxi.com"  # 备用地址：api-bj.minimaxi.com
-        self.api_url = f"https://{self.host}/v1/t2a_v2?GroupId={self.group_id}"
+        # base_url 为空时沿用旧的 api.minimaxi.com + GroupId；
+        # 国内按量 key 需配置 base_url=https://api.minimax.cn（新接口不需要 GroupId）
+        self.base_url = (config.get("base_url") or "").strip().rstrip("/")
+        if self.base_url.lower().endswith("/v1"):
+            self.base_url = self.base_url[:-3]
+        if self.base_url:
+            self.api_url = f"{self.base_url}/v1/t2a_v2"
+            if self.group_id:
+                self.api_url += f"?GroupId={self.group_id}"
+        else:
+            self.host = "api.minimaxi.com"  # 备用地址：api-bj.minimaxi.com
+            self.api_url = f"https://{self.host}/v1/t2a_v2?GroupId={self.group_id}"
         self.header = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {self.api_key}",
