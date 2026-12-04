@@ -1,5 +1,6 @@
 import json
 import copy
+import asyncio
 from aiohttp import web
 from config.logger import setup_logging
 from core.api.base_handler import BaseHandler
@@ -15,6 +16,26 @@ TAG = __name__
 
 # 设置最大文件大小为5MB
 MAX_FILE_SIZE = 5 * 1024 * 1024
+
+# 视觉供应器缓存：避免每张图都新建 openai 客户端（新连接池 + TLS 握手）
+_vllm_cache: dict = {}
+_VLLM_CACHE_LIMIT = 16
+
+
+def _get_vllm_instance(vllm_type: str, config: dict):
+    key = (
+        vllm_type,
+        config.get("base_url") or config.get("url"),
+        config.get("model_name"),
+        config.get("api_key"),
+    )
+    instance = _vllm_cache.get(key)
+    if instance is None:
+        instance = create_instance(vllm_type, config)
+        if len(_vllm_cache) >= _VLLM_CACHE_LIMIT:
+            _vllm_cache.pop(next(iter(_vllm_cache)))
+        _vllm_cache[key] = instance
+    return instance
 
 
 class VisionHandler(BaseHandler):
@@ -123,11 +144,12 @@ class VisionHandler(BaseHandler):
             if not vllm_type:
                 raise ValueError(f"无法找到VLLM模块对应的供应器{vllm_type}")
 
-            vllm = create_instance(
+            vllm = _get_vllm_instance(
                 vllm_type, current_config["VLLM"][select_vllm_module]
             )
 
-            result = vllm.response(question, image_base64)
+            # 同步 SDK 调用会阻塞整个事件循环（与 WebSocket/TTS 共用），放到线程池执行
+            result = await asyncio.to_thread(vllm.response, question, image_base64)
 
             return_json = {
                 "success": True,
