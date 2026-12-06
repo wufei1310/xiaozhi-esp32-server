@@ -4,12 +4,47 @@
 """
 
 import gc
+import ctypes
 import asyncio
 import threading
 from config.logger import setup_logging
 
 TAG = __name__
 logger = setup_logging()
+
+# glibc 堆在高频大块分配/释放（音频帧、ASR/TTS 临时缓冲）后会把已释放的内存留在
+# 进程堆里不归还内核，RSS 只增不减。定期调用 malloc_trim(0) 把空闲堆页还给系统。
+try:
+    _libc = ctypes.CDLL("libc.so.6", use_errno=True)
+    _libc.malloc_trim.argtypes = [ctypes.c_size_t]
+    _libc.malloc_trim.restype = ctypes.c_int
+except (OSError, AttributeError):  # 非 glibc 平台（如 macOS/Windows）
+    _libc = None
+
+
+def _rss_kb() -> int:
+    """当前进程 RSS（kB），读取失败返回 0。"""
+    try:
+        with open("/proc/self/status", "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1])
+    except OSError:
+        pass
+    return 0
+
+
+def malloc_trim() -> int:
+    """归还空闲堆内存，返回释放的 kB（无法测量时为 0）。"""
+    if _libc is None:
+        return 0
+    before = _rss_kb()
+    try:
+        _libc.malloc_trim(0)
+    except Exception:  # 极端情况下 libc 不可调用，不影响主流程
+        return 0
+    after = _rss_kb()
+    return max(0, before - after)
 
 
 class GlobalGCManager:
@@ -91,13 +126,20 @@ class GlobalGCManager:
                     before = len(gc.get_objects())
                     collected = gc.collect()
                     after = len(gc.get_objects())
-                    return before, collected, after
+                    trimmed_kb = malloc_trim()
+                    return before, collected, after, trimmed_kb
 
-            before, collected, after = await loop.run_in_executor(None, do_gc)
+            before, collected, after, trimmed_kb = await loop.run_in_executor(
+                None, do_gc
+            )
             logger.bind(tag=TAG).debug(
                 f"全局GC执行完成 - 回收对象: {collected}, "
-                f"对象数量: {before} -> {after}"
+                f"对象数量: {before} -> {after}, 归还堆内存: {trimmed_kb // 1024}MB"
             )
+            if trimmed_kb > 50 * 1024:
+                logger.bind(tag=TAG).info(
+                    f"已归还空闲堆内存 {trimmed_kb // 1024}MB, 当前RSS {_rss_kb() // 1024}MB"
+                )
         except Exception as e:
             logger.bind(tag=TAG).error(f"执行GC时出错: {e}")
 
