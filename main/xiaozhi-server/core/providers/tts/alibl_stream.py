@@ -399,6 +399,15 @@ class TTSProvider(TTSProviderBase):
                                     f"TTS任务失败: {error_code} - {error_message}"
                                 )
                                 self.activate_session = False
+                                # 先清引用再关闭，避免半关闭的连接被下一次 start_session 复用
+                                ws = self.ws
+                                self.ws = None
+                                self.last_active_time = None
+                                if ws:
+                                    try:
+                                        await ws.close()
+                                    except Exception:
+                                        pass
                                 break
                         except json.JSONDecodeError:
                             logger.bind(tag=TAG).warning("收到无效的JSON消息")

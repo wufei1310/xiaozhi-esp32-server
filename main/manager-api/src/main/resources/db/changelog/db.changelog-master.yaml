@@ -802,3 +802,10 @@ databaseChangeLog:
         - sqlFile:
             encoding: utf8
             path: classpath:db/changelog/202611301630.sql
+  - changeSet:
+      id: 202612071505
+      author: omp
+      changes:
+        - sqlFile:
+            encoding: utf8
+            path: classpath:db/changelog/202612071505.sql
